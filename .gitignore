@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.DS_Store
+
+# Google client files and anything else that holds a secret
+client_secret*.json
+.env
+.ruff_cache/

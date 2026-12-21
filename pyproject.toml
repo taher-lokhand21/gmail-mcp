@@ -1,0 +1,29 @@
+[project]
+name = "gmail-mcp"
+version = "0.1.0"
+description = "Several Gmail accounts, plus Drive, Docs, Sheets and Slides, for AI assistants (MCP)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=1.20,<2",
+    "google-auth-oauthlib",
+    "google-api-python-client",
+    "keyring",
+]
+
+[project.scripts]
+gmail-mcp = "gmail_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project.urls]
+Homepage = "https://github.com/taher-lokhand21/gmail-mcp"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
