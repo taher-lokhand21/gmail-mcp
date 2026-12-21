@@ -65,7 +65,7 @@ Claude Desktop, Cursor and others: add this to their MCP settings, with the full
 { "mcpServers": { "gmail-mcp": { "command": "/Users/you/.local/bin/gmail-mcp" } } }
 ```
 
-Using it with the [WhatsApp agent](https://github.com/taher-lokhand21/whatsapp-agent)? Add it to Claude Code as above, then run `./kit tools import gmail-mcp` and `./kit restart`. It also gives that agent email when it runs on OpenRouter or Ollama.
+Using it with [Wazir](https://github.com/taher-lokhand21/wazir), the WhatsApp assistant? Run `./kit gmail --key FILE` and `./kit gmail --add you@gmail.com` in Wazir's folder instead; it does the steps above for you. It also gives Wazir email when it runs on OpenRouter or a local model.
 
 ## Things to ask
 
