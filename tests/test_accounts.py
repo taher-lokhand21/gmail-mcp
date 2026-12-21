@@ -1,4 +1,5 @@
 import json
+import sys
 import webbrowser
 from datetime import datetime, timedelta
 
@@ -164,6 +165,7 @@ def test_tokens_stay_in_the_keychain(google, folders):
     assert not [path for path in folders.rglob("*") if path.is_file()]
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="opens Chrome the macOS way")
 def test_chrome_profile(google, monkeypatch):
     files.STATE.mkdir()
     settings = files.STATE / "chrome-profiles.json"

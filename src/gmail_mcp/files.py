@@ -25,21 +25,24 @@ class FileError(Exception):
 def save(name: str, data: bytes) -> Path:
     """Write data to a new file in INBOX. Never replaces a file or follows a link."""
     stem, ext = os.path.splitext(safe_name(name))
-    INBOX.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for number in range(1000):
-        path = INBOX / _fit(stem, f" ({number}){ext}" if number else ext)
-        try:
-            # O_EXCL also refuses a link that is already there, even a broken one.
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            continue
-        try:
-            with os.fdopen(fd, "wb") as out:
-                out.write(data)
-        except OSError:
-            path.unlink(missing_ok=True)
-            raise
-        return path
+    folder = _open_folder(INBOX)
+    try:
+        for number in range(1000):
+            new = _fit(stem, f" ({number}){ext}" if number else ext)
+            try:
+                # O_EXCL also refuses a link that is already there, even a broken one.
+                fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder)
+            except FileExistsError:
+                continue
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    out.write(data)
+            except OSError:
+                os.unlink(new, dir_fd=folder)
+                raise
+            return INBOX / new
+    finally:
+        os.close(folder)
     raise FileError(f"There are too many files called {stem}{ext} in {INBOX}.")
 
 
@@ -68,8 +71,7 @@ def load(path: str, *, inbox: bool = False) -> tuple[str, bytes]:
     Only ordinary files inside OUTBOX are allowed, and inside INBOX when inbox is true.
     """
     allowed = [OUTBOX, INBOX] if inbox else [OUTBOX]
-    for folder in allowed:
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    places = [_folder_path(folder) for folder in allowed]
     rule = f"Only files inside {' or '.join(str(f) for f in allowed)} can be sent. Copy the file there first."
     try:
         # Joining keeps an absolute path as it is. O_NONBLOCK: opening a pipe would otherwise hang.
@@ -81,7 +83,7 @@ def load(path: str, *, inbox: bool = False) -> tuple[str, bytes]:
         info = os.fstat(file.fileno())
         # Where the opened file really is, whatever links or swaps led to it.
         place = _true_path(file.fileno())
-        inside = any(_folder_path(folder) in place.parents for folder in allowed)
+        inside = any(folder in place.parents for folder in places)
         # A second hard link means the same file also lives somewhere else.
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not inside:
             raise FileError(f"{path!r} is not an ordinary file in the right folder. {rule}")
@@ -91,8 +93,17 @@ def load(path: str, *, inbox: bool = False) -> tuple[str, bytes]:
     return place.name, data
 
 
+def _open_folder(folder: Path) -> int:
+    """Open INBOX or OUTBOX itself. Whatever can write next to it could swap it for a link to a private folder."""
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise FileError(f"{folder} has to be an ordinary folder, not a link or a file.") from None
+
+
 def _folder_path(folder: Path) -> Path:
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    fd = _open_folder(folder)
     try:
         return _true_path(fd)
     finally:

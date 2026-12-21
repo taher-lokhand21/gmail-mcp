@@ -446,8 +446,10 @@ def _people(text: str, *, typed: bool = True) -> list[Address]:
                 raise ValueError
             people.append(Address(_one_line(_decode_words(name)), addr_spec=address))
         except (ValueError, MessageError):
-            if typed or "@" in piece:
+            if typed:
                 raise MailError(f"{piece!r} is not an email address. Separate several addresses with commas.") from None
+            if "@" in piece:  # not quoted: the sender chose this text, and errors aren't marked as untrusted
+                raise MailError("An address in that email can't be read. Open the email and give the recipients yourself.") from None
     return people
 
 

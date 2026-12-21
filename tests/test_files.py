@@ -108,9 +108,10 @@ def test_load_checks_the_opened_file_not_the_path(outbox, tmp_path, monkeypatch)
         files.load("ok.txt")
 
 
-def test_a_linked_outbox_still_works(outbox, tmp_path, monkeypatch):
-    (tmp_path / "alias").symlink_to(outbox)
-    monkeypatch.setattr(files, "OUTBOX", tmp_path / "alias")
+def test_a_linked_downloads_folder_still_works(outbox, tmp_path, monkeypatch):
+    """Some people keep Downloads on another disk. A link above the two folders is fine; the folders can't be links."""
+    (tmp_path / "Downloads").symlink_to(outbox.parent)
+    monkeypatch.setattr(files, "OUTBOX", tmp_path / "Downloads" / outbox.name)
     assert files.load("ok.txt") == ("ok.txt", b"fine")
 
 
@@ -159,3 +160,16 @@ def test_the_folders_can_be_moved(tmp_path):
     program = "from gmail_mcp import files; print(files.INBOX, files.OUTBOX)"
     shown = subprocess.run([sys.executable, "-c", program], env=env, capture_output=True, text=True).stdout.split()
     assert shown == [str(tmp_path / "Downloads/gmail-mcp"), str(tmp_path / "work/out")]
+
+
+def test_a_folder_swapped_for_a_link_is_refused(tmp_path):
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "id_rsa").write_text("key")
+    files.OUTBOX.symlink_to(private)
+    files.INBOX.symlink_to(private)
+    with pytest.raises(files.FileError, match="ordinary folder"):
+        files.load("id_rsa")
+    with pytest.raises(files.FileError, match="ordinary folder"):
+        files.save("new.txt", b"x")
+    assert [p.name for p in private.iterdir()] == ["id_rsa"]

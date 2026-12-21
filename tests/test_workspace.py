@@ -45,9 +45,9 @@ def test_reading_is_marked_and_changing_is_hinted():
     tools = {t.name: t for t in anyio.run(server.mcp.list_tools)}
     for name in ("drive_search", "drive_read", "sheets_read_values", "docs_get", "slides_get"):
         assert tools[name].annotations.readOnlyHint
-    for name in ("drive_trash_file", "drive_update_file", "sheets_write_values", "sheets_clear_values", "docs_batch_update"):
+    for name in ("drive_trash_file", "drive_update_file", "sheets_write_values", "sheets_clear_values", "sheets_append_values", "docs_batch_update"):
         assert tools[name].annotations.destructiveHint
-    for name in ("drive_upload", "drive_download", "sheets_append_values", "docs_create"):
+    for name in ("drive_upload", "drive_download", "docs_create"):
         assert not tools[name].annotations.readOnlyHint and not tools[name].annotations.destructiveHint
 
 
@@ -83,7 +83,8 @@ def test_upload_uses_the_two_folders_and_mentions_sharing(google, tmp_path):
     asked = google({"id": "n", "name": "a.csv"}, {"name": "Team", "shared": True, "ownedByMe": True})
     result = call("drive_upload", local_path="a.csv", parent_id="f", convert_to="spreadsheet")
     sent = asked[0][2] if isinstance(asked[0][2], str) else asked[0][2].decode()
-    assert "others can now see this file" in result and workspace.NATIVE + "spreadsheet" in sent and "x,y" in sent
+    assert result.startswith("That folder is shared, so others can now see this file.") and "Team" not in result
+    assert workspace.NATIVE + "spreadsheet" in sent and "x,y" in sent
     (tmp_path / "secret").write_text("key")
     with pytest.raises(ToolError, match="Only files inside"):
         call("drive_upload", local_path=str(tmp_path / "secret"))

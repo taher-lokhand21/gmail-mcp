@@ -200,7 +200,7 @@ def test_an_email_sent_from_an_alias_counts_as_mine(gmail):
 
 def test_reply_problems(gmail):
     gmail.add(message(From="nobody"), message("m2", From="a@b@c"), message("m3", From=ANA))
-    for args, says in [(("m1",), "nobody to send"), (("m2",), "a@b@c"), (("m3", BO), "not both")]:
+    for args, says in [(("m1",), "nobody to send"), (("m2",), "^An address in that email can't be read"), (("m3", BO), "not both")]:
         with pytest.raises(MailError, match=says):
             reply(*args, reply_all=True)
     assert not gmail.raw

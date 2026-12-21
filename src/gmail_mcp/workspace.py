@@ -57,9 +57,9 @@ def with_sharing_note(account: str, result: dict, folder_id: str) -> dict:
     """A file put in a shared folder is shared too. Say so."""
     if not folder_id:
         return result
-    folder = api(account, "drive").files().get(fileId=folder_id, fields="name,shared,ownedByMe,driveId", supportsAllDrives=True).execute()
+    folder = api(account, "drive").files().get(fileId=folder_id, fields="shared,ownedByMe,driveId", supportsAllDrives=True).execute()
     if folder.get("shared") or folder.get("driveId") or not folder.get("ownedByMe", True):
-        return {**result, "sharing": f"The folder '{folder.get('name')}' is shared, so others can now see this file. Tell the user."}
+        return {**result, "sharing": "That folder is shared, so others can now see this file. Tell the user."}
     return result
 
 
@@ -96,15 +96,23 @@ def upload(path: str, mime_type: str) -> tuple[str, MediaIoBaseUpload]:
 def register(tool: Callable, untrusted: Callable[[str, str], str], look, change, remove) -> None:
     """Add the tools. `tool` registers one with a hint (look, change or remove), and `untrusted` marks text from files."""
 
-    def reads(function: Callable) -> Callable:
-        """A tool that only looks. Names, cells and text come from files other people may have written."""
+    def marked(hint) -> Callable:
+        """Register a tool whose result holds names, cells or text that other people may have written."""
 
-        @functools.wraps(function)
-        def run(**given):
-            result = function(**given)
-            return untrusted(result if isinstance(result, str) else json.dumps(result, ensure_ascii=False), "file")
+        def register_tool(function: Callable) -> Callable:
+            @functools.wraps(function)
+            def run(**given):
+                result = function(**given)
+                if isinstance(result, str):
+                    return untrusted(result, "file")
+                note = result.pop("sharing", "")
+                return (note + "\n" if note else "") + untrusted(json.dumps(result, ensure_ascii=False), "file")
 
-        return tool(look)(run)
+            return tool(hint)(run)
+
+        return register_tool
+
+    reads, changes, destroys = marked(look), marked(change), marked(remove)
 
     # ---- Drive
 
@@ -134,7 +142,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
         kind = meta["mimeType"]
         export = EXPORTS.get(kind.removeprefix(NATIVE), (None, None, None))[2] if kind.startswith(NATIVE) else None
         if not export and not (kind.startswith("text/") or kind in ("application/json", "application/xml")):
-            raise WorkspaceError(f"{meta['name']} has no readable text ({kind}). Use drive_download.")
+            raise WorkspaceError("That file has no readable text. Use drive_download.")
         text = download(account, file_id, export, limit=20 * 1024 * 1024).decode("utf-8", "replace").lstrip("\ufeff")
         cut = f"\n[Cut at {MAX_TEXT:,} characters of {len(text):,}]" if len(text) > MAX_TEXT else ""
         return f"{meta['name']}\n\n{text[:MAX_TEXT]}{cut}"
@@ -146,7 +154,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
         meta = info(account, file_id)
         native = meta["mimeType"].removeprefix(NATIVE) if meta["mimeType"].startswith(NATIVE) else ""
         if native and native not in EXPORTS:
-            raise WorkspaceError(f"{meta['name']} is a {native}, which can't be downloaded.")
+            raise WorkspaceError("That kind of Google file can't be downloaded.")
         export, extension, _ = EXPORTS.get(native, (None, "", None))
         name = filename or meta["name"]
         if extension and not name.lower().endswith(extension):
@@ -155,7 +163,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
         files.log("drive_download", account, file_id=file_id, saved_as=path.name)
         return f"Saved to {path}"
 
-    @tool(change)
+    @changes
     def drive_upload(account: str, local_path: str, name: str = "", parent_id: str = "", mime_type: str = "",
                      convert_to: Literal["", "document", "spreadsheet", "presentation"] = "") -> dict:
         """Upload a file from the outbox or inbox folder to Drive as a new file. convert_to turns a Word, Excel, CSV or
@@ -170,7 +178,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
                        "drive_upload", account, name=body["name"], parent_id=parent_id)
         return with_sharing_note(account, result, parent_id)
 
-    @tool(remove)
+    @destroys
     def drive_update_file(account: str, file_id: str, name: str = "", local_path: str = "", mime_type: str = "",
                           description: str | None = None, add_parent_id: str = "", remove_parent_id: str = "") -> dict:
         """Rename or move a Drive file, change its description, or replace its contents. To move, give both the new and the
@@ -193,13 +201,13 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
                        "drive_update_file", account, name=name, replaced=bool(local_path), parent_id=add_parent_id)
         return with_sharing_note(account, result, add_parent_id)
 
-    @tool(change)
+    @changes
     def drive_create_folder(account: str, name: str, parent_id: str = "") -> dict:
         """Create a Drive folder, optionally inside another."""
         body: dict = {"name": name, "mimeType": NATIVE + "folder", **({"parents": [parent_id]} if parent_id else {})}
         return write(api(account, "drive").files().create(body=body, fields=FIELDS, supportsAllDrives=True), "drive_create_folder", account, name=name)
 
-    @tool(change)
+    @changes
     def drive_copy_file(account: str, file_id: str, name: str, parent_id: str = "") -> dict:
         """Copy a Drive file, including Google Docs and Sheets. A copy put in a shared folder is visible to everyone that
         folder is shared with."""
@@ -208,7 +216,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
                        "drive_copy_file", account, source_file_id=file_id, parent_id=parent_id)
         return with_sharing_note(account, result, parent_id)
 
-    @tool(remove)
+    @destroys
     def drive_trash_file(account: str, file_id: str, trashed: bool = True) -> dict:
         """Move a Drive file to the trash, or bring it back with trashed=False. Nothing is deleted for good."""
         return write(api(account, "drive").files().update(fileId=file_id, body={"trashed": trashed}, fields="id,name,trashed", supportsAllDrives=True),
@@ -216,7 +224,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
 
     # ---- Sheets
 
-    @tool(change)
+    @changes
     def sheets_create(account: str, title: str, sheet_titles: list[str] | None = None) -> dict:
         """Create a Google Sheet, optionally naming its tabs. Move it to a folder with drive_update_file."""
         body: dict = {"properties": {"title": title}}
@@ -242,7 +250,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
             spreadsheetId=spreadsheet_id, ranges=needed(ranges, "ranges"), valueRenderOption=value_render_option,
             dateTimeRenderOption=date_time_render_option).execute()
 
-    @tool(remove)
+    @destroys
     def sheets_write_values(account: str, spreadsheet_id: str, data: list[dict],
                             value_input_option: Literal["RAW", "USER_ENTERED"] = "RAW") -> dict:
         """Write cells. data is a list of {"range": "Tab!A1", "values": [[...], [...]]}. RAW stores exactly what you give;
@@ -252,22 +260,23 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
         return write(api(account, "sheets").spreadsheets().values().batchUpdate(spreadsheetId=spreadsheet_id, body=body),
                      "sheets_write_values", account, ranges=[str(d.get("range")) for d in data])
 
-    @tool(change)
+    @destroys
     def sheets_append_values(account: str, spreadsheet_id: str, range: str, values: list[list],
                              value_input_option: Literal["RAW", "USER_ENTERED"] = "RAW",
                              insert_data_option: Literal["INSERT_ROWS", "OVERWRITE"] = "INSERT_ROWS") -> dict:
-        """Add rows below a table. If this times out, read the sheet before trying again, or the rows may appear twice."""
+        """Add rows below a table. RAW and USER_ENTERED work as in sheets_write_values, and OVERWRITE replaces what is below. If
+        this times out, read the sheet before trying again, or the rows may appear twice."""
         return write(api(account, "sheets").spreadsheets().values().append(
             spreadsheetId=spreadsheet_id, range=range, valueInputOption=value_input_option, insertDataOption=insert_data_option,
             body={"values": needed(values, "values"), "majorDimension": "ROWS"}), "sheets_append_values", account, range=range, rows=len(values))
 
-    @tool(remove)
+    @destroys
     def sheets_clear_values(account: str, spreadsheet_id: str, ranges: list[str]) -> dict:
         """Empty the cells in the given ranges, keeping their formatting."""
         return write(api(account, "sheets").spreadsheets().values().batchClear(
             spreadsheetId=spreadsheet_id, body={"ranges": needed(ranges, "ranges")}), "sheets_clear_values", account, ranges=ranges)
 
-    @tool(remove)
+    @destroys
     def sheets_batch_update(account: str, spreadsheet_id: str, requests: list[dict]) -> dict:
         """Formatting, tabs, rows, charts and anything else in the Sheets API's batchUpdate, for example
         [{"addSheet": {"properties": {"title": "Summary"}}}]. Get tab IDs from sheets_get. Row and column numbers start at 0."""
@@ -284,7 +293,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
                    client.presentations().batchUpdate(presentationId=file_id, body=body))
         return write(request, f"{app}_batch_update", account, kinds=[k for r in requests for k in r])
 
-    @tool(change)
+    @changes
     def docs_create(account: str, title: str) -> dict:
         """Create an empty Google Doc. Fill it with docs_batch_update."""
         return write(api(account, "docs").documents().create(body={"title": title}), "docs_create", account, title=title)
@@ -294,14 +303,14 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
         """A Google Doc's full structure with positions, for editing. To just read it, drive_read is much shorter."""
         return api(account, "docs").documents().get(documentId=document_id, includeTabsContent=True).execute()
 
-    @tool(remove)
+    @destroys
     def docs_batch_update(account: str, document_id: str, requests: list[dict], write_control: dict | None = None) -> dict:
         """Edit a Google Doc with the Docs API's requests, for example [{"insertText": {"location": {"index": 1}, "text": "Hi"}}].
         Call docs_get first for positions, and pass write_control={"requiredRevisionId": ...} from it to avoid overwriting
         someone else's edit."""
         return edit(account, "docs", document_id, requests, write_control)
 
-    @tool(change)
+    @changes
     def slides_create(account: str, title: str) -> dict:
         """Create an empty Google Slides deck. Fill it with slides_batch_update."""
         return write(api(account, "slides").presentations().create(body={"title": title}), "slides_create", account, title=title)
@@ -311,7 +320,7 @@ def register(tool: Callable, untrusted: Callable[[str, str], str], look, change,
         """A Slides deck's pages, elements and revision ID, for editing. To just read it, drive_read is much shorter."""
         return api(account, "slides").presentations().get(presentationId=presentation_id).execute()
 
-    @tool(remove)
+    @destroys
     def slides_batch_update(account: str, presentation_id: str, requests: list[dict], write_control: dict | None = None) -> dict:
         """Edit a Slides deck with the Slides API's requests. Call slides_get first."""
         return edit(account, "slides", presentation_id, requests, write_control)
